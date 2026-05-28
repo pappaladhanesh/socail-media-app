@@ -1,0 +1,12 @@
+import api from './axiosInstance';
+export const getFeed        = ({ pageParam }) => api.get('/posts/feed',      { params: { cursor: pageParam, limit: 15 } });
+export const getSavedPosts  = ({ pageParam }) => api.get('/posts/bookmarks', { params: { cursor: pageParam, limit: 15 } });
+export const getTrending    = ()              => api.get('/posts/trending');
+export const getPost       = (id)            => api.get('/posts/' + id);
+export const getUserPosts  = (username, { pageParam }) => api.get('/posts/user/' + username, { params: { cursor: pageParam, limit: 15 } });
+export const createPost    = (formData)      => api.post('/posts', formData);
+export const deletePost    = (id)            => api.delete('/posts/' + id);
+export const likePost      = (id)            => api.post('/posts/' + id + '/like');
+export const bookmarkPost  = (id)            => api.post('/posts/' + id + '/bookmark');
+export const getComments   = (postId, offset=0) => api.get('/comments/' + postId, { params: { offset } });
+export const createComment = (postId, data)  => api.post('/comments/' + postId, data);

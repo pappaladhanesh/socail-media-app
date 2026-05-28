@@ -1,0 +1,285 @@
+// ============================================================
+// Nexus Social — Prisma Schema
+// Generator : prisma-client-js
+// Datasource: PostgreSQL (Neon / local)
+//
+// KEY FIX:
+//   All `id` columns use @default(dbgenerated("gen_random_uuid()"))
+//   instead of @default(uuid()).
+//
+//   Why? @default(uuid()) generates the UUID in JavaScript, inside
+//   the Prisma Client. It does NOT create a DEFAULT in PostgreSQL.
+//   The migration produces:  "id" TEXT NOT NULL  (no DEFAULT).
+//
+//   Any raw SQL INSERT (via the pg pool) that omits `id` hits:
+//     "null value in column 'id' violates not-null constraint"
+//
+//   @default(dbgenerated("gen_random_uuid()")) pushes the default
+//   down to PostgreSQL itself:
+//     "id" TEXT NOT NULL DEFAULT gen_random_uuid()
+//
+//   Now BOTH Prisma Client AND raw SQL inserts auto-generate UUIDs.
+//   gen_random_uuid() is built into PostgreSQL 13+ (no extension).
+// ============================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────────────────────
+// ENUMS
+// ─────────────────────────────────────────────────────────────
+
+enum NotificationType {
+  LIKE
+  COMMENT
+  FOLLOW
+  MENTION
+  REPOST
+  MESSAGE
+}
+
+enum MediaType {
+  IMAGE
+  VIDEO
+  GIF
+}
+
+// ─────────────────────────────────────────────────────────────
+// USER
+// ─────────────────────────────────────────────────────────────
+
+model User {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Text
+  username      String   @unique @db.VarChar(30)
+  email         String   @unique @db.VarChar(255)
+  passwordHash  String?  @map("password_hash") @db.VarChar(255)
+  fullName      String   @map("full_name") @db.VarChar(100)
+  bio           String?  @db.VarChar(500)
+  avatarUrl     String?  @map("avatar_url")
+  coverUrl      String?  @map("cover_url")
+  website       String?  @db.VarChar(255)
+  location      String?  @db.VarChar(100)
+
+  // Auth & Security
+  isVerified    Boolean  @default(false) @map("is_verified")
+  isPrivate     Boolean  @default(false) @map("is_private")
+  role          String   @default("user") @db.VarChar(20)
+  verifyToken   String?  @map("verify_token")
+  resetToken    String?  @map("reset_token")
+  resetExpires  DateTime? @map("reset_expires")
+
+  // OAuth
+  googleId      String?  @unique @map("google_id")
+
+  // Presence
+  lastSeen      DateTime @default(now()) @map("last_seen")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  posts                Post[]
+  comments             Comment[]
+  likes                Like[]
+  bookmarks            Bookmark[]
+  sentMessages         Message[]              @relation("SentMessages")
+  notificationsGiven   Notification[]         @relation("NotificationsGiven")
+  notificationsReceived Notification[]        @relation("NotificationsReceived")
+  followers            Follow[]               @relation("Following")
+  following            Follow[]               @relation("Followers")
+  conversationMembers  ConversationMember[]
+
+  @@map("users")
+}
+
+// ─────────────────────────────────────────────────────────────
+// FOLLOW
+// ─────────────────────────────────────────────────────────────
+
+model Follow {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Text
+  followerId  String   @map("follower_id")
+  followingId String   @map("following_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  follower    User @relation("Followers",  fields: [followerId],  references: [id], onDelete: Cascade)
+  following   User @relation("Following",  fields: [followingId], references: [id], onDelete: Cascade)
+
+  @@unique([followerId, followingId])
+  @@index([followerId])
+  @@index([followingId])
+  @@map("follows")
+}
+
+// ─────────────────────────────────────────────────────────────
+// POST
+// ─────────────────────────────────────────────────────────────
+
+model Post {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Text
+  authorId    String    @map("author_id")
+  content     String?   @db.VarChar(2000)
+  mediaUrls   String[]  @map("media_urls")
+  mediaTypes  MediaType[] @map("media_types")
+  isPublic    Boolean   @default(true)  @map("is_public")
+  isDeleted   Boolean   @default(false) @map("is_deleted")
+  hashtags    String[]  @default([])
+  likesCount  Int       @default(0)     @map("likes_count")
+  repostsCount Int      @default(0)     @map("reposts_count")
+  commentsCount Int     @default(0)     @map("comments_count")
+  savesCount  Int       @default(0)     @map("saves_count")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt      @map("updated_at")
+
+  author      User      @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  comments    Comment[]
+  likes       Like[]
+  bookmarks   Bookmark[]
+
+  @@index([authorId])
+  @@index([createdAt(sort: Desc)])
+  @@map("posts")
+}
+
+// ─────────────────────────────────────────────────────────────
+// COMMENT
+// ─────────────────────────────────────────────────────────────
+
+model Comment {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Text
+  postId      String    @map("post_id")
+  authorId    String    @map("author_id")
+  parentId    String?   @map("parent_id")
+  content     String    @db.VarChar(1000)
+  likesCount  Int       @default(0) @map("likes_count")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt      @map("updated_at")
+
+  post        Post      @relation(fields: [postId],    references: [id], onDelete: Cascade)
+  author      User      @relation(fields: [authorId],  references: [id], onDelete: Cascade)
+  parent      Comment?  @relation("CommentReplies",    fields: [parentId], references: [id], onDelete: Cascade)
+  replies     Comment[] @relation("CommentReplies")
+  likes       Like[]
+
+  @@index([postId])
+  @@index([authorId])
+  @@map("comments")
+}
+
+// ─────────────────────────────────────────────────────────────
+// LIKE  (polymorphic — post or comment)
+// ─────────────────────────────────────────────────────────────
+
+model Like {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Text
+  userId    String   @map("user_id")
+  postId    String?  @map("post_id")
+  commentId String?  @map("comment_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user      User     @relation(fields: [userId],    references: [id], onDelete: Cascade)
+  post      Post?    @relation(fields: [postId],    references: [id], onDelete: Cascade)
+  comment   Comment? @relation(fields: [commentId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, postId])
+  @@unique([userId, commentId])
+  @@index([postId])
+  @@index([commentId])
+  @@map("likes")
+}
+
+// ─────────────────────────────────────────────────────────────
+// BOOKMARK
+// ─────────────────────────────────────────────────────────────
+
+model Bookmark {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Text
+  userId    String   @map("user_id")
+  postId    String   @map("post_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, postId])
+  @@index([userId])
+  @@index([postId])
+  @@map("bookmarks")
+}
+
+// ─────────────────────────────────────────────────────────────
+// NOTIFICATION
+// ─────────────────────────────────────────────────────────────
+
+model Notification {
+  id          String           @id @default(dbgenerated("gen_random_uuid()")) @db.Text
+  recipientId String           @map("recipient_id")
+  actorId     String           @map("actor_id")
+  type        NotificationType
+  entityId    String?          @map("entity_id")
+  isRead      Boolean          @default(false) @map("is_read")
+  createdAt   DateTime         @default(now()) @map("created_at")
+
+  recipient   User  @relation("NotificationsReceived", fields: [recipientId], references: [id], onDelete: Cascade)
+  actor       User  @relation("NotificationsGiven",    fields: [actorId],     references: [id], onDelete: Cascade)
+
+  @@index([recipientId, isRead])
+  @@index([createdAt(sort: Desc)])
+  @@map("notifications")
+}
+
+// ─────────────────────────────────────────────────────────────
+// CONVERSATION + MEMBERS + MESSAGES
+// ─────────────────────────────────────────────────────────────
+
+model Conversation {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Text
+  isGroup   Boolean  @default(false) @map("is_group")
+  name      String?  @db.VarChar(100)
+  avatarUrl String?  @map("avatar_url")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt      @map("updated_at")
+
+  members   ConversationMember[]
+  messages  Message[]
+
+  @@map("conversations")
+}
+
+model ConversationMember {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Text
+  conversationId String   @map("conversation_id")
+  userId         String   @map("user_id")
+  joinedAt       DateTime @default(now()) @map("joined_at")
+
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId],         references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, userId])
+  @@index([userId])
+  @@map("conversation_members")
+}
+
+model Message {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Text
+  conversationId String    @map("conversation_id")
+  senderId       String    @map("sender_id")
+  content        String?   @db.VarChar(5000)
+  mediaUrl       String?   @map("media_url")
+  mediaType      MediaType? @map("media_type")
+  isSeen         Boolean   @default(false) @map("is_seen")
+  deliveredAt    DateTime? @map("delivered_at")
+  seenAt         DateTime? @map("seen_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender         User         @relation("SentMessages", fields: [senderId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt(sort: Desc)])
+  @@map("messages")
+}
